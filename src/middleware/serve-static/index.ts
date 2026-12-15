@@ -106,16 +106,20 @@ export const serveStatic = <E extends Env = Env>(
       c.header('Content-Type', mimeType || 'application/octet-stream')
 
       if (options.precompressed && (!mimeType || COMPRESSIBLE_CONTENT_TYPE_REGEX.test(mimeType))) {
-        const acceptEncodingSet = new Set(
-          parseAccept(c.req.header('Accept-Encoding') ?? '')
-            .filter((encoding) => encoding.q > 0)
-            .map((encoding) => encoding.type)
-        )
+        // Encoding tokens are case-insensitive, and `*` matches any encoding
+        // that is not explicitly listed. An explicit token (including `q=0`)
+        // takes precedence over the wildcard, as in the compress middleware.
+        const accepts = parseAccept(c.req.header('Accept-Encoding') ?? '')
+        const wildcardQ = accepts.find((accept) => accept.type === '*')?.q
+        const candidates = ENCODINGS_ORDERED_KEYS.map((encoding, index) => {
+          const explicit = accepts.find((accept) => accept.type.toLowerCase() === encoding)
+          return { encoding, index, q: explicit ? explicit.q : (wildcardQ ?? 0) }
+        })
+          .filter((candidate) => candidate.q > 0)
+          // Highest q first; ties keep the existing encoding preference order.
+          .sort((a, b) => b.q - a.q || a.index - b.index)
 
-        for (const encoding of ENCODINGS_ORDERED_KEYS) {
-          if (!acceptEncodingSet.has(encoding)) {
-            continue
-          }
+        for (const { encoding } of candidates) {
           const compressedContent = (await getContent(path + ENCODINGS[encoding], c)) as Data | null
 
           if (compressedContent) {

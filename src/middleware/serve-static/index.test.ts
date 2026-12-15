@@ -342,6 +342,124 @@ describe('Serve Static Middleware', () => {
     expect(await res.text()).toBe('Hello in static/hello.html.zst')
   })
 
+  it('Should return a pre-compressed gzip response for an uppercase encoding token', async () => {
+    const app = new Hono().use(
+      '*',
+      baseServeStatic({
+        getContent,
+        precompressed: true,
+      })
+    )
+
+    const res = await app.request('/static/hello.html', {
+      headers: { 'Accept-Encoding': 'GZIP' },
+    })
+
+    expect(res.status).toBe(200)
+    expect(res.headers.get('Content-Encoding')).toBe('gzip')
+    expect(res.headers.get('Vary')).toBe('Accept-Encoding')
+    expect(await res.text()).toBe('Hello in static/hello.html.gz')
+  })
+
+  it('Should return a pre-compressed response for the wildcard encoding', async () => {
+    const app = new Hono().use(
+      '*',
+      baseServeStatic({
+        getContent,
+        precompressed: true,
+      })
+    )
+
+    const res = await app.request('/static/hello.html', {
+      headers: { 'Accept-Encoding': '*' },
+    })
+
+    expect(res.status).toBe(200)
+    // All encodings share the wildcard q-value, so the existing preference order applies.
+    expect(res.headers.get('Content-Encoding')).toBe('br')
+    expect(await res.text()).toBe('Hello in static/hello.html.br')
+  })
+
+  it('Should not return br when it is excluded with q=0 despite a wildcard', async () => {
+    const getContentWithoutZstd = vi.fn(async (path: string) => {
+      if (path.endsWith('.zst')) {
+        return null
+      }
+      return `Hello in ${path}`
+    })
+    const app = new Hono().use(
+      '*',
+      baseServeStatic({
+        getContent: getContentWithoutZstd,
+        precompressed: true,
+      })
+    )
+
+    const res = await app.request('/static/hello.html', {
+      headers: { 'Accept-Encoding': 'br;q=0, *;q=1' },
+    })
+
+    expect(res.status).toBe(200)
+    expect(res.headers.get('Content-Encoding')).toBe('gzip')
+    expect(await res.text()).toBe('Hello in static/hello.html.gz')
+    expect(getContentWithoutZstd).not.toBeCalledWith('static/hello.html.br', expect.anything())
+  })
+
+  it('Should not return a pre-compressed response when gzip is excluded with q=0', async () => {
+    const app = new Hono().use(
+      '*',
+      baseServeStatic({
+        getContent,
+        precompressed: true,
+      })
+    )
+
+    const res = await app.request('/static/hello.html', {
+      headers: { 'Accept-Encoding': 'gzip;q=0' },
+    })
+
+    expect(res.status).toBe(200)
+    expect(res.headers.get('Content-Encoding')).toBeNull()
+    expect(res.headers.get('Vary')).toBeNull()
+    expect(await res.text()).toBe('Hello in static/hello.html')
+  })
+
+  it('Should prefer the encoding with the highest q-value', async () => {
+    const app = new Hono().use(
+      '*',
+      baseServeStatic({
+        getContent,
+        precompressed: true,
+      })
+    )
+
+    const res = await app.request('/static/hello.html', {
+      headers: { 'Accept-Encoding': 'br;q=0.5, gzip;q=1' },
+    })
+
+    expect(res.status).toBe(200)
+    expect(res.headers.get('Content-Encoding')).toBe('gzip')
+    expect(await res.text()).toBe('Hello in static/hello.html.gz')
+  })
+
+  it('Should return a pre-compressed response when the q-value is malformed', async () => {
+    const app = new Hono().use(
+      '*',
+      baseServeStatic({
+        getContent,
+        precompressed: true,
+      })
+    )
+
+    const res = await app.request('/static/hello.html', {
+      headers: { 'Accept-Encoding': 'gzip;q=banana' },
+    })
+
+    expect(res.status).toBe(200)
+    expect(res.headers.get('Content-Encoding')).toBe('gzip')
+    expect(await res.text()).toBe('Hello in static/hello.html.gz')
+  })
+
   it('Should not return a pre-compressed response - /static/not-found.txt', async () => {
     const app = new Hono().use(
       '*',
